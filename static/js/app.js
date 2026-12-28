@@ -172,7 +172,7 @@ function initializeApp() {
 
     // TODO #59: Handle broken querystrings in URL
     state = {
-      v: qsParse.v,
+      v: typeof qsParse.v === "string" ? qsParse.v.trim() : "",
       start: parseInt(qsParse.start, 10),
       end: parseInt(qsParse.end, 10),
     };
