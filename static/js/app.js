@@ -702,8 +702,10 @@ function extractVideoId(youtubeUrl) {
     return null;
   }
 
-  // Check if there is a querystring in the URL and parse it
-  if (urlObj.search !== "" && urlObj.search.includes("si=") !== true) {
+  // Embed URLs keep the video ID in the path even with options like ?start=.
+  const isEmbed = urlObj.pathname.startsWith("/embed/") &&
+      /(^|\.)youtube(-nocookie)?\.com$/.test(urlObj.hostname);
+  if (!isEmbed && urlObj.search !== "" && !urlObj.search.includes("si=")) {
     console.log("[INFO] Found querystring in URL, parsing it.");
 
     let qsParse = Qs.parse(urlObj.search, { ignoreQueryPrefix: true });
