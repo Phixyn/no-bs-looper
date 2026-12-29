@@ -54,6 +54,12 @@ function initializeApp() {
 
   // Event handlers for controls
   document.getElementById('update-btn').onclick = updatePlayer;
+  videoIdInput.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+
+    event.preventDefault();
+    if (!event.repeat) updatePlayer();
+  });
   document.getElementById('start-to-current-btn').onclick = setStartTimeToCurrent;
   document.getElementById('end-to-current-btn').onclick = setEndTimeToCurrent;
   document.getElementById('toggle-vid-btn').onclick = togglePlayer;
@@ -126,21 +132,24 @@ function initializeApp() {
     });
   });
 
-  startTimeInput.addEventListener('input', () => {
+  // setValues writes back to both inputs, so wait for a complete edit.
+  startTimeInput.addEventListener('change', () => {
     const parsedStart = parseInt(startTimeInput.value, 10);
     if (!Number.isNaN(parsedStart)) {
       setStartTimeValidationState(true);
-      loopSlider.setValues(parsedStart, loopSlider.getValues().max);
+      const {max} = loopSlider.getValues();
+      loopSlider.setValues(Math.min(parsedStart, max - loopSlider.step), max);
     } else {
       setStartTimeValidationState(false);
     }
   });
 
-  endTimeInput.addEventListener('input', () => {
+  endTimeInput.addEventListener('change', () => {
     const parsedEnd = parseInt(endTimeInput.value, 10);
     if (!Number.isNaN(parsedEnd)) {
       setEndTimeValidationState(true);
-      loopSlider.setValues(loopSlider.getValues().min, parsedEnd);
+      const {min} = loopSlider.getValues();
+      loopSlider.setValues(min, Math.max(parsedEnd, min + loopSlider.step));
     } else {
       setEndTimeValidationState(false);
     }
@@ -497,6 +506,10 @@ function updateLoopPortion() {
   if (!isNaN(endTime) && endTime != state.end) {
     state.end = endTime;
   }
+
+  // The slider also fires onChange during initialization, before the
+  // iframe API has attached the player methods.
+  if (!player?.getCurrentTime) return;
 
   // If needed, seek to the desired start time for the loop portion
   if (
