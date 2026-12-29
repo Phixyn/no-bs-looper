@@ -93,7 +93,7 @@ The Looper will be available on `http://localhost:8080`.
 
 Depending on your HTTP server's setup, this may vary. If you followed all the steps in the [Installation](#installation) section, you'll be able to access the website using your **local IP address**, or localhost. If you can't get it set up, use one of the [public instances](#public-instances) listed below.
 
-Once you're in the website, paste a **YouTube video link** or ID onto the video link text field and click **"Update".** Move the slider handles to loop a specific portion of the video, or leave them at the start and end to loop the full video.
+Once you're in the website, paste a **YouTube video link** or ID onto the video link text field and press **Enter** or click **Update**. Move the slider handles to loop a specific portion of the video, or leave them at the start and end to loop the full video.
 
 You can **save and share** your loop by copying the URL in your address bar. The URL changes everytime you customize the loop or load a new video.
 

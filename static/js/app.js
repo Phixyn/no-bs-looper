@@ -54,6 +54,12 @@ function initializeApp() {
 
   // Event handlers for controls
   document.getElementById('update-btn').onclick = updatePlayer;
+  videoIdInput.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+
+    event.preventDefault();
+    if (!event.repeat) updatePlayer();
+  });
   document.getElementById('start-to-current-btn').onclick = setStartTimeToCurrent;
   document.getElementById('end-to-current-btn').onclick = setEndTimeToCurrent;
   document.getElementById('toggle-vid-btn').onclick = togglePlayer;
