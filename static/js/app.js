@@ -498,6 +498,11 @@ function updateLoopPortion() {
     state.end = endTime;
   }
 
+  // Initializing the slider also fires onChange, before the player is ready.
+  if (!player?.getCurrentTime) {
+    return;
+  }
+
   // If needed, seek to the desired start time for the loop portion
   if (
     player.getCurrentTime() >= state.end ||
