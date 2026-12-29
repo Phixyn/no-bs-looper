@@ -2,6 +2,7 @@
 const VIDEO_ID_LENGTH = 11;
 // Timeouts
 const TIMEOUT_TOOLTIP = 3000;
+const TIMEOUT_VIDEO_LOAD = 5000;
 // Intervals
 const INTERVAL_CHECK_CURRENT_TIME = 1000;
 
@@ -10,6 +11,7 @@ const BASE_PAGE_TITLE = document.title;
 
 let player;
 let state;
+let pendingVideo = null;
 const videoIdInput = document.getElementById("video-id");
 const startTimeInput = document.getElementById('start-time');
 const endTimeInput = document.getElementById('end-time');
@@ -21,6 +23,7 @@ const shareModalCloseButtons = document.querySelectorAll("[data-modal-close]");
 const videoIdHint = document.getElementById("video-id-hint");
 const videoIdRequiredError = document.getElementById("video-id-required-error");
 const videoIdPatternError = document.getElementById("video-id-pattern-error");
+const videoIdLoadError = document.getElementById("video-id-load-error");
 const startTimeError = document.getElementById("start-time-error");
 const endTimeError = document.getElementById("end-time-error");
 const playerContainer = document.querySelector("#player")?.parentElement;
@@ -243,6 +246,8 @@ function onYouTubeIframeAPIReady() {
     events: {
       onReady: onPlayerReady,
       onStateChange: onPlayerStateChange,
+      onError: showVideoLoadError,
+      onAutoplayBlocked: applyPendingVideo,
     },
   });
 }
@@ -280,6 +285,44 @@ function onPlayerReady(event) {
   player.setLoop(true);
 }
 
+/**
+ * A failed playlist load can leave the previous video playing. Only publish
+ * the new loop once the player reports the requested video and its duration.
+ */
+function applyPendingVideo() {
+  if (!pendingVideo) {
+    return;
+  }
+  const duration = player.getDuration();
+  const url = player.getVideoUrl();
+  if (!url || !Number.isFinite(duration) || duration <= 0 ||
+      new URL(url).searchParams.get("v") !== pendingVideo.id) {
+    return;
+  }
+
+  clearTimeout(pendingVideo.timeout);
+  if (videoIdInput.value.trim() === pendingVideo.input) {
+    setVideoIdValidationState(true);
+  }
+  state = {v: pendingVideo.id, start: 0, end: duration};
+  pendingVideo = null;
+  isInitialVideo = false;
+  updateSliderAndInputAttributes(state.start, duration);
+  setPageTitle(player.videoTitle);
+}
+
+function showVideoLoadError() {
+  // A slow load may still succeed. Keep listening for the requested video
+  // and don't overwrite validation feedback for newer input.
+  if (!pendingVideo) {
+    return;
+  }
+  clearTimeout(pendingVideo.timeout);
+  if (videoIdInput.value.trim() === pendingVideo.input) {
+    setVideoIdValidationState(false, "load");
+  }
+}
+
 let timer = null;
 /**
  * Called by the API when the video player's state changes.
@@ -290,10 +333,22 @@ let timer = null;
  */
 function onPlayerStateChange(event) {
   if (event.data === YT.PlayerState.PLAYING) {
+    clearInterval(timer);
+    // An interval from the previous video must never confirm a later request.
+    const requestedVideo = pendingVideo;
+    applyPendingVideo();
     console.debug("[DEBUG] Interval started from onPlayerStateChange.");
     // Every 1 second, check if we need to go back to the start of the
     // loop portion.
     timer = setInterval(() => {
+      // Metadata can arrive shortly after playback starts. Don't seek the
+      // new video using the previous video's loop boundaries.
+      if (pendingVideo && pendingVideo === requestedVideo) {
+        if (!player.getDuration()) {
+          return;
+        }
+        applyPendingVideo();
+      }
       if (
         player.getCurrentTime() >= state.end ||
         player.getCurrentTime() < state.start
@@ -303,6 +358,10 @@ function onPlayerStateChange(event) {
     }, INTERVAL_CHECK_CURRENT_TIME);
   }
   else if (event.data === YT.PlayerState.CUED) {
+    if (pendingVideo) {
+      applyPendingVideo();
+      return;
+    }
     // Set page title for first video loaded when page is first opened.
     // Videos are only cued on page load, before the interval is started,
     // so there is no interval to clear here.
@@ -323,37 +382,23 @@ function onPlayerStateChange(event) {
  * the "Update" button. The video ID is taken from the text input element
  * in the HTML form. If the user enters a URL, the ID is extracted from it.
  *
- * Note: getDuration() returns 0 until video metadata is loaded, so the
- * slider and input max attributes are updated via a setTimeout after load.
+ * Keep the current loop and share URL until the replacement is confirmed.
  *
  * TODO #48: Rename updatePlayer to be more descriptive?
  */
 function updatePlayer() {
   console.debug("[DEBUG] Updating player (state.v, state.start).");
 
-  let videoIdInputVal = videoIdInput.value.trim();
+  const videoIdInputVal = videoIdInput.value.trim();
   if (videoIdInputVal === "") {
     setVideoIdValidationState(false, "required");
     return;
   }
 
-  if (isValidHttpUrl(videoIdInputVal)) {
-    let videoId = extractVideoId(videoIdInputVal);
-
-    if (videoId === null) {
-      setVideoIdValidationState(false, "pattern");
-      console.error(
-        `[ERROR] Invalid video URL or ID in input: '${videoIdInputVal}'.`
-      );
-      return;
-    }
-
-    setVideoIdValidationState(true);
-    state.v = videoId;
-  } else if (videoIdInputVal.length === VIDEO_ID_LENGTH) {
-    setVideoIdValidationState(true);
-    state.v = videoIdInputVal;
-  } else {
+  const videoId = isValidHttpUrl(videoIdInputVal)
+    ? extractVideoId(videoIdInputVal)
+    : videoIdInputVal;
+  if (!videoId || videoId.length !== VIDEO_ID_LENGTH) {
     setVideoIdValidationState(false, "pattern");
     console.error(
       `[ERROR] Invalid video URL or ID in input: '${videoIdInputVal}'.`
@@ -362,6 +407,7 @@ function updatePlayer() {
   }
 
   // Validate time inputs
+  setVideoIdValidationState(true);
   const parsedStart = parseInt(startTimeInput.value, 10);
   const parsedEnd = parseInt(endTimeInput.value, 10);
   const startValid = startTimeInput.value.trim() !== "" && !Number.isNaN(parsedStart);
@@ -372,16 +418,15 @@ function updatePlayer() {
     return;
   }
 
-  // Initial video is the one that shows when page first loads, thus this
-  // should be set to false the first time a new video is loaded.
-  if (isInitialVideo) {
-    isInitialVideo = false;
-  }
+  // Some invalid IDs leave the previous video playing without an error event.
+  clearTimeout(pendingVideo?.timeout);
+  pendingVideo = {
+    id: videoId,
+    input: videoIdInputVal,
+    timeout: setTimeout(showVideoLoadError, TIMEOUT_VIDEO_LOAD),
+  };
 
-  // Reset page title while we wait for new video metadata
-  setPageTitle();
-
-  console.log(`[INFO] Loading new video in player with ID '${state.v}'.`);
+  console.log(`[INFO] Loading new video in player with ID '${videoId}'.`);
   /* loadPlaylist() and setLoop() are required to make infinite loops of full
    * videos (i.e. not portions of a video). It's for this same reason that we
    * set 'loop: 1' in the 'playerVars' and call 'cuePlaylist()' (see
@@ -406,23 +451,8 @@ function updatePlayer() {
    * For more info on loading and queueing videos, see:
    * https://developers.google.com/youtube/iframe_api_reference#Queueing_Functions
    */
-  player.loadPlaylist([state.v, state.v]);
+  player.loadPlaylist([videoId, videoId]);
   player.setLoop(true);
-
-  // On new videos, reset start time to 0. The video duration and other
-  // metadata are not yet available, so wait for playback metadata to load
-  // before updating the slider and input max attributes, and page title.
-  state.start = 0;
-  setTimeout(() => {
-    console.log("[INFO] [updatePlayer] player.playerInfo.duration:");
-    console.log(player.playerInfo.duration);
-
-    state.end = player.playerInfo.duration;
-    updateSliderAndInputAttributes(state.start, player.playerInfo.duration);
-    startTimeInput.value = state.start;
-
-    setPageTitle(player.videoTitle);
-  }, 5000);
 }
 
 /**
@@ -598,23 +628,11 @@ function updateSliderAndInputAttributes(newStartTime, newEndTime) {
 
 function setVideoIdValidationState(isValid, errorType) {
   const inputRow = videoIdInput.closest(".input-row");
-  if (isValid) {
-    videoIdInput.classList.remove("is-invalid-input");
-    videoIdRequiredError.classList.remove("is-visible");
-    videoIdPatternError.classList.remove("is-visible");
-    inputRow.classList.remove("is-invalid");
-    return;
-  }
-
-  videoIdInput.classList.add("is-invalid-input");
-  if (errorType === "pattern") {
-    videoIdRequiredError.classList.remove("is-visible");
-    videoIdPatternError.classList.add("is-visible");
-  } else {
-    videoIdPatternError.classList.remove("is-visible");
-    videoIdRequiredError.classList.add("is-visible");
-  }
-  inputRow.classList.add("is-invalid");
+  videoIdInput.classList.toggle("is-invalid-input", !isValid);
+  inputRow.classList.toggle("is-invalid", !isValid);
+  videoIdRequiredError.classList.toggle("is-visible", errorType === "required");
+  videoIdPatternError.classList.toggle("is-visible", errorType === "pattern");
+  videoIdLoadError.classList.toggle("is-visible", errorType === "load");
 }
 
 function setStartTimeValidationState(isValid) {
